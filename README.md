@@ -23,4 +23,4 @@ npm run dev    # http://localhost:4321
 
 ---
 
-Powered by [**Motiflog**](https://anyejun.github.io/motiflog) — 링크 하나로 이런 블로그를 만드는 무료 키트. [나도 만들기 →](https://anyejun.github.io/motiflog/ko/guide/)
+Powered by [**Motiflog**](https://anyejun.github.io/motiflog) — 움직이는 삽화를 위한 정적 블로그 엔진. [나도 만들기 →](https://anyejun.github.io/motiflog/ko/guide/)
