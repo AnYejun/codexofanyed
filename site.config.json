@@ -8,6 +8,24 @@
     "name": "Motiflog",
     "url": "https://anyejun.github.io/motiflog"
   },
+  "profile": {
+    "photo": "profile.jpg",
+    "links": {
+      "github": "https://github.com/AnYejun",
+      "instagram": "",
+      "linkedin": ""
+    },
+    "ko": {
+      "name": "anyed",
+      "role": "공학자 · 예술가 · 기업가를 꿈꾸는 사람",
+      "bio": "기술로 지렛대를 만들고, 그림으로 생각을 전하고, 만든 것에 책임지는 사람이 되고 싶습니다. 여기에는 AI 시대의 일과 가치, 그리고 만들면서 배운 것을 씁니다."
+    },
+    "en": {
+      "name": "anyed",
+      "role": "Aspiring engineer · artist · entrepreneur",
+      "bio": "I want to build leverage with technology, carry ideas with pictures, and answer for what I make. Here I write about work and value in the age of AI, and what I learn by making things."
+    }
+  },
   "defaultLang": "ko",
   "langs": {
     "ko": {

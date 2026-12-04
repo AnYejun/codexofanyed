@@ -1,7 +1,0 @@
-{
-  "date": "2026-11-28",
-  "kind": "tech",
-  "thumb": "prompt",
-  "ko": { "title": "단어가 블록이 될 때", "lede": "언어 모델이 문장을 읽는 첫 단계, 토큰과 어텐션을 그림으로 봅니다.", "tag": "Tokens", "thumbText": "아침을 영화처럼." },
-  "en": { "title": "When words become blocks", "lede": "The first thing a language model does with a sentence: tokens and attention, in pictures.", "tag": "Tokens", "thumbText": "Make it feel like a film." }
-}
