@@ -8,7 +8,7 @@ const tr = (lang, ko, en) => (lang === 'ko' ? ko : en);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
-const MARK = `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27.5" fill="none" stroke="currentColor" stroke-width="5"/><path d="M14 24.5c6-2.6 12-2.3 16.4 1.2v19.6c-4.4-3.2-10.4-3.5-16.4-1.1z" fill="currentColor"/><path d="M50 24.5c-6-2.6-12-2.3-16.4 1.2v19.6c4.4-3.2 10.4-3.5 16.4-1.1z" fill="currentColor"/><rect x="29.6" y="15" width="4.8" height="6.5" rx="2.4" fill="currentColor"/></svg>`;
+const MARK = `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27.5" fill="none" stroke="currentColor" stroke-width="5"/><path class="pg-l" d="M14 24.5c6-2.6 12-2.3 16.4 1.2v19.6c-4.4-3.2-10.4-3.5-16.4-1.1z" fill="currentColor"/><path class="pg-r" d="M50 24.5c-6-2.6-12-2.3-16.4 1.2v19.6c4.4-3.2 10.4-3.5 16.4-1.1z" fill="currentColor"/><rect x="29.6" y="15" width="4.8" height="6.5" rx="2.4" fill="currentColor"/></svg>`;
 
 export function svgEl(tag, attrs = {}, parent) {
   const e = document.createElementNS(NS, tag);
@@ -26,6 +26,18 @@ export function stage(fig, badge) {
 export function onVisible(el, cb) {
   new IntersectionObserver(([e]) => cb(e.isIntersecting), { threshold: 0.05 }).observe(el);
 }
+// A critically-soft spring: feels like paper, not like a robot.
+export class Spring {
+  constructor(v = 0, stiffness = 170, damping = 16) { this.v = v; this.t = v; this.vel = 0; this.k = stiffness; this.c = damping; }
+  step(dt = 1 / 60) {
+    if (reduced) { this.v = this.t; this.vel = 0; return this.v; }
+    const n = Math.max(1, Math.ceil(dt / (1 / 120)));
+    const h = Math.min(dt, 1 / 20) / n;
+    for (let i = 0; i < n; i++) { const a = -this.k * (this.v - this.t) - this.c * this.vel; this.vel += a * h; this.v += this.vel * h; }
+    return this.v;
+  }
+  get settled() { return Math.abs(this.v - this.t) < 1e-3 && Math.abs(this.vel) < 1e-3; }
+}
 function toSvgPoint(svg, e) {
   const pt = svg.createSVGPoint();
   pt.x = e.clientX; pt.y = e.clientY;
@@ -39,11 +51,12 @@ function field(el) {
   const c = document.createElement('canvas');
   el.appendChild(c);
   const ctx = c.getContext('2d');
-  let W = 0, H = 0, pts = [], fg, ac, running = false, raf;
-  const m = { x: -9999, y: -9999 };
+  let W = 0, H = 0, pts = [], fg, ac, running = false, raf, t0 = performance.now();
+  const m = { x: -9999, y: -9999, sx: -9999, sy: -9999, v: 0 };   // raw + smoothed pointer, speed
+  const ripples = [];
   const colors = () => { fg = css('--fg'); ac = css('--accent'); };
   colors();
-  document.addEventListener('themechange', () => { colors(); if (!running) draw(); });
+  document.addEventListener('themechange', () => { colors(); if (!running) draw(0); });
 
   function resize() {
     const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -52,39 +65,59 @@ function field(el) {
     c.style.width = W + 'px'; c.style.height = H + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     pts = [];
-    const s = W < 700 ? 22 : 28;
-    for (let y = s; y < H; y += s) for (let x = s / 2; x < W; x += s) pts.push({ ox: x, oy: y, x, y, vx: 0, vy: 0 });
-    draw();
+    const s = W < 700 ? 22 : 26;
+    for (let y = s; y < H; y += s) for (let x = s / 2; x < W; x += s)
+      pts.push({ ox: x, oy: y, x, y, vx: 0, vy: 0, ph: Math.random() * 6.28, sz: 0.8 + Math.random() * 0.7 });
+    draw(0);
   }
   new ResizeObserver(resize).observe(el);
   const host = el.parentElement;
-  host.addEventListener('pointermove', (e) => { const r = el.getBoundingClientRect(); m.x = e.clientX - r.left; m.y = e.clientY - r.top; });
+  const local = (e) => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  host.addEventListener('pointermove', (e) => { [m.x, m.y] = local(e); if (m.sx < -999) { m.sx = m.x; m.sy = m.y; } });
   host.addEventListener('pointerleave', () => { m.x = m.y = -9999; });
+  host.addEventListener('pointerdown', (e) => { const [x, y] = local(e); ripples.push({ x, y, r: 0, life: 1 }); });
 
-  function step() {
-    const R = 150;
+  function step(time) {
+    const T = time / 1000;
+    // smooth the pointer so the field follows like water, not like a cursor
+    const px = m.sx, py = m.sy;
+    if (m.x < -999) { m.sx = m.sy = -9999; } else { m.sx = lerp(m.sx, m.x, 0.14); m.sy = lerp(m.sy, m.y, 0.14); }
+    m.v = lerp(m.v, Math.min(1, Math.hypot(m.sx - px, m.sy - py) / 30), 0.1);
+    for (const r of ripples) { r.r += 7; r.life *= 0.965; }
+    while (ripples.length && ripples[0].life < 0.03) ripples.shift();
+    const R = 140 + m.v * 80;
     for (const p of pts) {
-      const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy) || 1;
-      if (d < R) { const f = (1 - d / R) ** 2 * 3.2; p.vx += (dx / d) * f; p.vy += (dy / d) * f; }
-      p.vx += (p.ox - p.x) * 0.05; p.vy += (p.oy - p.y) * 0.05;
-      p.vx *= 0.84; p.vy *= 0.84; p.x += p.vx; p.y += p.vy;
+      // idle: a slow wind drifting across the field
+      const wx = Math.sin(T * 0.55 + p.oy * 0.012 + p.ox * 0.004) * 3.2;
+      const wy = Math.cos(T * 0.45 + p.ox * 0.01 + p.ph) * 2.2;
+      const dx = p.x - m.sx, dy = p.y - m.sy, d = Math.hypot(dx, dy) || 1;
+      if (d < R) { const f = (1 - d / R) ** 2 * (1.6 + m.v * 2.6); p.vx += (dx / d) * f; p.vy += (dy / d) * f; }
+      for (const r of ripples) {
+        const rx = p.x - r.x, ry = p.y - r.y, rd = Math.hypot(rx, ry) || 1, band = Math.abs(rd - r.r);
+        if (band < 40) { const f = (1 - band / 40) * r.life * 2.4; p.vx += (rx / rd) * f; p.vy += (ry / rd) * f; }
+      }
+      p.vx += (p.ox + wx - p.x) * 0.028; p.vy += (p.oy + wy - p.y) * 0.028;
+      p.vx *= 0.9; p.vy *= 0.9; p.x += p.vx; p.y += p.vy;
     }
   }
-  function draw() {
+  function draw(time) {
     ctx.clearRect(0, 0, W, H);
+    const T = time / 1000;
     for (const p of pts) {
-      const d = Math.hypot(p.x - m.x, p.y - m.y);
-      const k = Math.max(0, 1 - d / 220);
+      const d = Math.hypot(p.x - m.sx, p.y - m.sy);
+      const k = Math.max(0, 1 - d / 240) ** 1.5;
+      const disp = Math.min(1, Math.hypot(p.x - p.ox, p.y - p.oy) / 14);
       const fade = Math.min(1, (p.oy / H) * 1.3);
-      ctx.globalAlpha = 0.07 + fade * 0.13 + k * 0.6;
-      ctx.fillStyle = k > 0.15 ? ac : fg;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 1.1 + k * 1.6, 0, 7); ctx.fill();
+      const tw = 0.5 + 0.5 * Math.sin(T * 1.3 + p.ph);           // a faint twinkle
+      ctx.globalAlpha = 0.06 + fade * 0.12 + tw * 0.04 + k * 0.55 + disp * 0.25;
+      ctx.fillStyle = k + disp > 0.25 ? ac : fg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.sz + k * 1.8 + disp * 0.8, 0, 7); ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
-  function loop() { step(); draw(); raf = requestAnimationFrame(loop); }
+  function loop(time) { step(time - t0); draw(time - t0); raf = requestAnimationFrame(loop); }
   if (!reduced) onVisible(el, (v) => {
-    if (v && !running) { running = true; loop(); }
+    if (v && !running) { running = true; raf = requestAnimationFrame(loop); }
     else if (!v && running) { running = false; cancelAnimationFrame(raf); }
   });
 }
@@ -162,13 +195,15 @@ function codex(fig, lang) {
   st.appendChild(ctr);
   const range = ctr.querySelector('input'), out = ctr.querySelector('output');
 
-  let cur = 0, target = 0, drag = null;
+  const sp = new Spring(0, 90, 11);   // a little floppy, like real paper
+  let cur = 0, target = 0, drag = null, last = performance.now(), touched = 0;
   function render() {
     const right = [], left = [];
     pages.forEach((p, i) => {
       const a = clamp(cur - i, 0, 1) * Math.PI;
       const s = Math.cos(a), lift = Math.sin(a);
-      p.g.setAttribute('transform', `translate(320 ${-lift * 10}) scale(${s.toFixed(4)} 1) translate(-320 0)`);
+      const sk = (s >= 0 ? -1 : 1) * lift * 7;
+      p.g.setAttribute('transform', `translate(320 ${-lift * 16}) skewY(${sk.toFixed(2)}) scale(${s.toFixed(4)} 1) translate(-320 0)`);
       p.front.style.display = s >= 0 ? '' : 'none';
       p.back.style.display = s < 0 ? '' : 'none';
       p.shade.setAttribute('opacity', (lift * 0.32).toFixed(3));
@@ -179,18 +214,25 @@ function codex(fig, lang) {
     range.value = cur;
     out.textContent = `${Math.round(cur)} / ${N}`;
   }
-  function tick() {
-    if (!drag) cur += (target - cur) * (reduced ? 1 : 0.12);
-    if (Math.abs(target - cur) < 0.001) cur = target;
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (drag) { sp.v = sp.t = cur; sp.vel = 0; }
+    else {
+      // when nobody touches the book, the next page corner breathes a little
+      const idle = Date.now() - touched > 3500 && target < N && !reduced;
+      sp.t = clamp(target + (idle ? 0.06 + 0.05 * Math.sin(now / 700) : 0), 0, N);
+      cur = clamp(sp.step(dt), -0.08, N + 0.08);
+    }
     render();
-    if (drag || cur !== target) requestAnimationFrame(tick); else ticking = false;
+    if (drag || !sp.settled || vis) requestAnimationFrame(tick); else ticking = false;
   }
+  let vis = false;
   let ticking = false;
-  const kick = () => { if (!ticking) { ticking = true; requestAnimationFrame(tick); } };
+  const kick = () => { if (!ticking) { ticking = true; last = performance.now(); requestAnimationFrame(tick); } };
 
   svg.addEventListener('pointerdown', (e) => {
     svg.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, p: cur, moved: false };
+    drag = { x: e.clientX, p: cur, moved: false }; touched = Date.now();
     kick();
   });
   svg.addEventListener('pointermove', (e) => {
@@ -198,24 +240,30 @@ function codex(fig, lang) {
     const w = svg.getBoundingClientRect().width;
     const dx = drag.x - e.clientX;
     if (Math.abs(dx) > 5) drag.moved = true;
-    cur = target = clamp(drag.p + dx / (w * 0.32), 0, N);
+    const next = clamp(drag.p + dx / (w * 0.32), 0, N);
+    drag.vel = lerp(drag.vel || 0, (next - cur) * 60, 0.3);
+    cur = target = next;
   });
   const end = (e) => {
     if (!drag) return;
     if (!drag.moved) {
       const r = svg.getBoundingClientRect();
       target = clamp(Math.round(cur) + (e.clientX - r.left > r.width / 2 ? 1 : -1), 0, N);
-    } else target = clamp(Math.round(cur), 0, N);
+    } else {
+      // fling: the release velocity decides which way the page falls
+      target = clamp(Math.round(cur + (drag.vel || 0) * 0.25), 0, N);
+    }
+    touched = Date.now();
     drag = null;
     kick();
   };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', end);
-  range.addEventListener('input', () => { target = cur = +range.value; render(); });
+  range.addEventListener('input', () => { target = cur = sp.v = sp.t = +range.value; touched = Date.now(); render(); });
   range.addEventListener('change', () => { target = Math.round(+range.value); kick(); });
   render();
   let opened = false;
-  onVisible(st, (v) => { if (v && !opened) { opened = true; setTimeout(() => { target = 1; kick(); }, 500); } });
+  onVisible(st, (v) => { vis = v; if (v) kick(); if (v && !opened) { opened = true; setTimeout(() => { target = 1; kick(); }, 600); } });
 }
 
 /* ------------------------------------------------------------------ */
@@ -253,7 +301,7 @@ function tokens(fig, lang) {
     row.innerHTML = '';
     toks.forEach((t, i) => {
       const b = document.createElement('button');
-      b.className = 'tk'; b.type = 'button';
+      b.className = 'tk'; b.type = 'button'; b.style.setProperty('--i', i);
       b.innerHTML = `${t.replace(/[<&]/g, '')}<small>${hash(t)}</small>`;
       const pick = () => { lastUser = Date.now(); focus(i); };
       b.addEventListener('pointerenter', pick);
@@ -283,10 +331,13 @@ function tokens(fig, lang) {
       const a = pos[i], c = pos[j];
       const h = 26 + Math.abs(c.x - a.x) * 0.3;
       const cy = Math.max(Math.min(a.y, c.y) - 2 * h, -40);
-      svgEl('path', {
+      const path = svgEl('path', {
         d: `M${a.x} ${a.y - 4} Q${(a.x + c.x) / 2} ${cy} ${c.x} ${c.y - 4}`,
         'stroke-width': (1 + 4 * s).toFixed(2), opacity: (0.12 + 0.88 * s * s).toFixed(3),
       }, arcs);
+      const len = Math.ceil(path.getTotalLength()) + 2;
+      path.style.setProperty('--len', len);
+      path.style.setProperty('--i', Math.abs(j - i));
     });
     read.innerHTML = best < 0 ? '' :
       `<b>“${toks[i]}”</b> ${tr(lang, '이(가) 가장 많이 보는 블록', 'attends most to')} → <b>“${toks[best]}”</b> · ${(sc[best]).toFixed(2)}`;
@@ -307,7 +358,8 @@ function line(fig, lang) {
   const svg = svgEl('svg', { viewBox: '0 0 640 380' }, st);
   for (let x = 40; x < 640; x += 40) svgEl('line', { x1: x, y1: 0, x2: x, y2: 380, class: 'bz-grid' }, svg);
   for (let y = 40; y < 380; y += 40) svgEl('line', { x1: 0, y1: y, x2: 640, y2: y, class: 'bz-grid' }, svg);
-  const P = [[90, 300], [170, 80], [470, 80], [550, 300]];
+  const P = [[90, 300], [170, 80], [470, 80], [550, 300]];      // where you put them
+  const S = P.map((p) => [new Spring(p[0], 260, 20), new Spring(p[1], 260, 20)]);  // where they are
   const h1 = svgEl('line', { class: 'bz-handle' }, svg), h2 = svgEl('line', { class: 'bz-handle' }, svg);
   const curve = svgEl('path', { class: 'bz-curve' }, svg);
   const trace = svgEl('path', { class: 'bz-trace' }, svg);
@@ -321,14 +373,17 @@ function line(fig, lang) {
     const label = svgEl('text', { class: 'bz-label' }, g); label.textContent = 'P' + k;
     const c = svgEl('circle', { r: 10, class: 'bz-pt' + (k === 1 || k === 2 ? ' ctl' : '') }, g);
     const hit = svgEl('circle', { r: 26, class: 'bz-hit' }, g);
+    hit.addEventListener('pointerenter', () => c.classList.add('drag'));
+    hit.addEventListener('pointerleave', () => { if (!hit.hasPointerCapture?.(0)) c.classList.remove('drag'); });
     hit.addEventListener('pointerdown', (e) => {
       hit.setPointerCapture(e.pointerId);
+      c.classList.add('drag');
       const move = (ev) => {
         const p = toSvgPoint(svg, ev);
         P[k] = [Math.round(clamp(p.x, 12, 628)), Math.round(clamp(p.y, 12, 368))];
-        update();
+        S[k][0].t = P[k][0]; S[k][1].t = P[k][1];
       };
-      const up = () => { hit.removeEventListener('pointermove', move); hit.removeEventListener('pointerup', up); };
+      const up = () => { c.classList.remove('drag'); hit.removeEventListener('pointermove', move); hit.removeEventListener('pointerup', up); };
       hit.addEventListener('pointermove', move);
       hit.addEventListener('pointerup', up);
     });
@@ -343,7 +398,7 @@ function line(fig, lang) {
   st.appendChild(code);
   const spacer = document.createElement('div'); spacer.style.height = '24px'; st.appendChild(spacer);
   const range = ctr.querySelector('input'), out = ctr.querySelector('output'), btn = ctr.querySelector('button');
-  let t = 0.5, playing = !reduced, dir = 1;
+  let t = 0.5, playing = !reduced, ph = Math.PI / 2;
   const setBtn = () => (btn.textContent = playing ? tr(lang, '❚❚ 멈춤', '❚❚ Pause') : tr(lang, '▶ 재생', '▶ Play'));
   setBtn();
 
@@ -352,6 +407,10 @@ function line(fig, lang) {
   const at = (el, p) => { el.setAttribute('cx', p[0]); el.setAttribute('cy', p[1]); };
   const bez = (t) => { const a = L(P[0], P[1], t), b = L(P[1], P[2], t), c = L(P[2], P[3], t), d = L(a, b, t), e = L(b, c, t); return [L(d, e, t), [a, b, c], [d, e]]; };
   function update() {
+    const Q = P; const P_ = S.map(([x, y]) => [x.v, y.v]);
+    { const P = P_; draw(P, Q); }
+  }
+  function draw(P, Q) {
     set(h1, P[0], P[1]); set(h2, P[3], P[2]);
     curve.setAttribute('d', `M${P[0]} C${P[1]} ${P[2]} ${P[3]}`);
     let d = '';
@@ -366,14 +425,23 @@ function line(fig, lang) {
     });
     range.value = t; out.textContent = t.toFixed(2);
     const n = (q) => `<b>${q[0]} ${q[1]}</b>`;
-    code.innerHTML = `&lt;path d="M ${n(P[0])} C ${n(P[1])}, ${n(P[2])}, ${n(P[3])}" /&gt;\nB(${t.toFixed(2)}) = (${p[0].toFixed(1)}, ${p[1].toFixed(1)})`;
+    code.innerHTML = `&lt;path d="M ${n(Q[0])} C ${n(Q[1])}, ${n(Q[2])}, ${n(Q[3])}" /&gt;\nB(${t.toFixed(2)}) = (${p[0].toFixed(1)}, ${p[1].toFixed(1)})`;
   }
   range.addEventListener('input', () => { t = +range.value; playing = false; setBtn(); update(); });
-  btn.addEventListener('click', () => { playing = !playing; setBtn(); });
+  btn.addEventListener('click', () => { playing = !playing; if (playing) ph = Math.acos(clamp(1 - 2 * t, -1, 1)); setBtn(); });
   let vis = false;
   onVisible(st, (v) => (vis = v));
-  (function loop() {
-    if (playing && vis) { t += 0.004 * dir; if (t >= 1 || t <= 0) { dir *= -1; t = clamp(t, 0, 1); } update(); }
+  let last = performance.now();
+  (function loop(now = performance.now()) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (vis) {
+      if (playing) {
+        // ease in and out at the ends, like a pendulum
+        ph += dt * 0.55; t = 0.5 - 0.5 * Math.cos(ph);
+      }
+      S.forEach(([x, y]) => { x.step(dt); y.step(dt); });
+      update();
+    }
     requestAnimationFrame(loop);
   })();
   update();
@@ -387,14 +455,15 @@ function topology(fig, lang) {
   const svg = svgEl('svg', { viewBox: '0 0 640 400', role: 'img', 'aria-label': tr(lang, '관계의 위상 구조', 'Topology of relationships') }, st);
   const gE = svgEl('g', {}, svg), gN = svgEl('g', {}, svg);
   const NP = 15;
-  const mk = (cls, r) => ({ x: 320, y: 200, tx: 320, ty: 200, r, tr: r, o: 1, to: 1, el: svgEl('circle', { class: cls, r }, gN) });
+  let nid = 0;
+  const mk = (cls, r) => ({ id: nid++, x: 320, y: 200, vx: 0, vy: 0, tx: 320, ty: 200, r, vr: 0, tr: r, ph: Math.random() * 6.28, el: svgEl('circle', { class: cls, r }, gN) });
   const people = Array.from({ length: NP }, () => mk('tp-node', 6));
   const hub = mk('tp-hub', 7);
   const aiG = svgEl('g', {}, gN);
   const aiRect = svgEl('rect', { width: 34, height: 34, rx: 9, class: 'tp-ai' }, aiG);
   const aiT = svgEl('text', { class: 'tp-ai-t', dy: 4 }, aiG); aiT.textContent = 'AI';
   const hubT = svgEl('text', { class: 'tp-hub-t', dy: 4 }, gN); hubT.textContent = tr(lang, '나', 'me');
-  const ai = { x: 320, y: 200, tx: 320, ty: 200, o: 0, to: 0 };
+  const ai = { x: 320, y: 200, vx: 0, vy: 0, tx: 320, ty: 200, o: 0, to: 0, ph: 0 };
   const humans = [hub, ...people];
   let edges = [];
 
@@ -451,7 +520,7 @@ function topology(fig, lang) {
   st.append(cap, ctr);
   let mode = '1:1', auto = !reduced, lines = [];
   function setMode(m) {
-    mode = m;
+    mode = m; changed = performance.now() / 1000;
     MODES[m].layout();
     cap.innerHTML = `<b>${MODES[m].b}</b><span>${MODES[m].s}</span>`;
     ctr.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === m)));
@@ -460,13 +529,25 @@ function topology(fig, lang) {
   }
   ctr.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { auto = false; setMode(b.dataset.m); } });
 
-  function frame() {
-    const k = reduced ? 1 : 0.09;
+  let changed = 0;
+  // each node is its own little spring, released one after another
+  const move = (n, T, dt, delay) => {
+    if (reduced) { n.x = n.tx; n.y = n.ty; return; }
+    if (T - changed < delay) return;
+    const fx = Math.sin(T * 0.9 + n.ph) * 2.4, fy = Math.cos(T * 0.7 + n.ph * 1.3) * 2.4;  // idle float
+    n.vx += ((n.tx + fx - n.x) * 120 - n.vx * 13) * dt; n.vy += ((n.ty + fy - n.y) * 120 - n.vy * 13) * dt;
+    n.x += n.vx * dt; n.y += n.vy * dt;
+  };
+  let lastT = performance.now();
+  function frame(now = performance.now()) {
+    const dt = Math.min(0.04, (now - lastT) / 1000); lastT = now;
+    const T = now / 1000;
     for (const h of humans) {
-      h.x = lerp(h.x, h.tx, k); h.y = lerp(h.y, h.ty, k); h.r = lerp(h.r, h.tr, k);
+      move(h, T, dt, h.id * 0.025);
+      if (reduced) h.r = h.tr; else { h.vr += ((h.tr - h.r) * 160 - h.vr * 12) * dt; h.r = Math.max(2, h.r + h.vr * dt); }
       h.el.setAttribute('cx', h.x.toFixed(1)); h.el.setAttribute('cy', h.y.toFixed(1)); h.el.setAttribute('r', h.r.toFixed(1));
     }
-    ai.x = lerp(ai.x, ai.tx, k); ai.y = lerp(ai.y, ai.ty, k); ai.o = lerp(ai.o, ai.to, k);
+    move(ai, T, dt, 0.1); ai.o = lerp(ai.o, ai.to, reduced ? 1 : 0.08);
     aiG.setAttribute('transform', `translate(${ai.x.toFixed(1)} ${ai.y.toFixed(1)})`);
     aiG.setAttribute('opacity', ai.o.toFixed(2));
     aiRect.setAttribute('x', -17); aiRect.setAttribute('y', -17);
@@ -482,7 +563,7 @@ function topology(fig, lang) {
   }
   let vis = false;
   onVisible(st, (v) => (vis = v));
-  (function loop() { if (vis) frame(); requestAnimationFrame(loop); })();
+  (function loop(now) { if (vis) frame(now); else lastT = now; requestAnimationFrame(loop); })(performance.now());
   const order = Object.keys(MODES);
   setInterval(() => { if (auto && vis) setMode(order[(order.indexOf(mode) + 1) % order.length]); }, 4200);
   setMode('1:1');
@@ -510,6 +591,14 @@ function leverage(fig, lang) {
   const [bBefore, bAfter] = st.querySelectorAll('.lv-bar i');
   const [oBefore, oAfter] = st.querySelectorAll('.lv-row output');
   const ins = [...st.querySelectorAll('.controls input')];
+  let shown = { b: 0, a: 0 }, goal = { b: 0, a: 0 }, anim = 0;
+  function roll() {
+    shown.a = lerp(shown.a, goal.a, 0.12); shown.b = lerp(shown.b, goal.b, 0.12);
+    if (Math.abs(shown.a - goal.a) < 0.5) shown = { ...goal };
+    big.textContent = nf.format(shown.a);
+    oBefore.textContent = cf.format(shown.b); oAfter.textContent = cf.format(shown.a);
+    anim = shown.a !== goal.a ? requestAnimationFrame(roll) : 0;
+  }
   function update() {
     const v = Object.fromEntries(ins.map((i) => [i.dataset.k, +i.value]));
     const C = Math.round(10 ** v.c), L = 10 ** v.l, Q = v.q;
@@ -517,13 +606,104 @@ function leverage(fig, lang) {
     ins[0].nextElementSibling.textContent = cf.format(C);
     ins[1].nextElementSibling.textContent = L.toFixed(L < 10 ? 1 : 0) + '×';
     ins[2].nextElementSibling.textContent = Q.toFixed(2);
-    big.textContent = nf.format(after);
+    goal = { b: before, a: after };
+    if (reduced) shown = { ...goal };
+    if (!anim) anim = requestAnimationFrame(roll);
     const w = (x) => (Math.log10(x + 1) / 8) * 100 + '%';
     bBefore.style.width = w(before); bAfter.style.width = w(after);
-    oBefore.textContent = cf.format(before); oAfter.textContent = cf.format(after);
   }
   ins.forEach((i) => i.addEventListener('input', update));
   update();
 }
 
-export const illustrations = { field, codex, tokens, line, topology, leverage };
+
+/* ------------------------------------------------------------------ */
+/* deploy — template → Pages → Actions → live, with your own URL       */
+/* ------------------------------------------------------------------ */
+function deploy(fig, lang) {
+  const st = stage(fig, tr(lang, '입력 · 재생', 'type · play'));
+  const steps = tr(lang, ['템플릿 복사', 'Pages 켜기', '자동 빌드', '공개'], ['Use template', 'Enable Pages', 'Build', 'Live']);
+  const X = [90, 240, 400, 550], Y = 118;
+  const svg = svgEl('svg', { viewBox: '0 0 640 220', role: 'img', 'aria-label': tr(lang, '배포 과정', 'How deployment works') }, st);
+  svgEl('line', { x1: X[0], y1: Y, x2: X[3], y2: Y, class: 'dp-rail' }, svg);
+  const done = svgEl('line', { x1: X[0], y1: Y, x2: X[0], y2: Y, class: 'dp-done' }, svg);
+  const icons = [
+    'M-9 -11h12l6 6v16h-18z M3 -11v6h6',                       // file
+    'M-10 -7h20v14h-20z M-10 -2h20',                            // window
+    'M-6 -9l-6 9 6 9 M6 -9l6 9 -6 9',                           // code
+    'M-10 0a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M-10 0h20 M0 -10c-5 6 -5 14 0 20 c5 -6 5 -14 0 -20', // globe
+  ];
+  const nodes = X.map((x, i) => {
+    const g = svgEl('g', { transform: `translate(${x} ${Y})`, class: 'dp-node' }, svg);
+    svgEl('circle', { r: 30, class: 'dp-bg' }, g);
+    const ring = svgEl('circle', { r: 38, class: 'dp-ring' }, g);
+    svgEl('path', { d: icons[i], class: 'dp-icon' }, g);
+    const t = svgEl('text', { y: 66, class: 'dp-label', 'text-anchor': 'middle' }, g); t.textContent = steps[i];
+    const n = svgEl('text', { y: -46, class: 'dp-no', 'text-anchor': 'middle' }, g); n.textContent = String(i + 1).padStart(2, '0');
+    return { g, ring };
+  });
+  const packet = svgEl('circle', { r: 7, cx: X[0], cy: Y, class: 'dp-packet' }, svg);
+
+  const box = document.createElement('div');
+  box.className = 'dp-box';
+  box.innerHTML = `<div class="dp-inputs">
+      <label><span>${tr(lang, 'GitHub 아이디', 'GitHub username')}</span><input data-k="u" value="yourname" spellcheck="false" autocomplete="off"></label>
+      <label><span>${tr(lang, '저장소 이름', 'Repository name')}</span><input data-k="r" value="blog" spellcheck="false" autocomplete="off"></label>
+      <button class="btn-ghost" type="button">${tr(lang, '▶ 배포해보기', '▶ Deploy')}</button>
+    </div>
+    <div class="dp-browser"><i></i><i></i><i></i><span class="dp-url mono"></span><b class="dp-ok">✓</b></div>
+    <p class="dp-hint"></p>`;
+  st.appendChild(box);
+  const [iu, ir] = box.querySelectorAll('input'), btn = box.querySelector('button');
+  const urlEl = box.querySelector('.dp-url'), ok = box.querySelector('.dp-ok'), hint = box.querySelector('.dp-hint');
+  const clean = (v) => v.trim().replace(/[^A-Za-z0-9._-]/g, '') || '…';
+  const siteUrl = () => {
+    const u = clean(iu.value), r = clean(ir.value);
+    return r.toLowerCase() === `${u}.github.io`.toLowerCase() ? `https://${u.toLowerCase()}.github.io/` : `https://${u.toLowerCase()}.github.io/${r}/`;
+  };
+  const setHint = () => {
+    const u = clean(iu.value);
+    hint.innerHTML = tr(lang,
+      `팁: 저장소 이름을 <b>${u}.github.io</b> 로 하면 주소가 더 짧아져요.`,
+      `Tip: name the repository <b>${u}.github.io</b> for a shorter address.`);
+  };
+
+  // timeline: [time (s), x]
+  const K = [[0, X[0]], [0.8, X[1]], [1.5, X[1]], [2.2, X[2]], [3.6, X[2]], [4.3, X[3]]];
+  const ease = (t) => 1 - Math.pow(1 - t, 3);
+  let t0 = 0, playing = false, typed = 0;
+  function at(t) {
+    for (let i = 1; i < K.length; i++) if (t <= K[i][0]) {
+      const [a, xa] = K[i - 1], [b, xb] = K[i];
+      return lerp(xa, xb, ease((t - a) / (b - a || 1)));
+    }
+    return X[3];
+  }
+  function frame(now) {
+    const t = reduced ? 9 : (now - t0) / 1000;
+    const x = at(t);
+    packet.setAttribute('cx', x.toFixed(1));
+    packet.setAttribute('cy', (Y - Math.abs(Math.sin((x - X[0]) / 160 * Math.PI)) * 22).toFixed(1));
+    done.setAttribute('x2', x.toFixed(1));
+    nodes.forEach((n, i) => {
+      n.g.classList.toggle('lit', x >= X[i] - 1);
+      n.g.classList.toggle('busy', i === 2 && t > 2.2 && t < 3.6);
+    });
+    const full = siteUrl();
+    if (t > 4.3) typed = Math.min(full.length, typed + 1); else typed = 0;
+    urlEl.textContent = typed ? full.slice(0, typed) : (t > 0.1 ? tr(lang, '배포 중…', 'deploying…') : '');
+    ok.classList.toggle('on', typed === full.length && typed > 0);
+    if (t < 4.3 || typed < full.length) requestAnimationFrame(frame); else playing = false;
+  }
+  function play() { if (playing) return; playing = true; typed = 0; t0 = performance.now(); requestAnimationFrame(frame); }
+  btn.addEventListener('click', () => { playing = false; requestAnimationFrame(() => play()); });
+  [iu, ir].forEach((i) => i.addEventListener('input', () => {
+    setHint();
+    if (!playing) { typed = siteUrl().length; urlEl.textContent = siteUrl(); ok.classList.add('on'); }
+  }));
+  setHint();
+  let seen = false;
+  onVisible(st, (v) => { if (v && !seen) { seen = true; setTimeout(play, 400); } });
+}
+
+export const illustrations = { field, codex, tokens, line, topology, leverage, deploy };

@@ -28,7 +28,7 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
       # base_path is "/<repo>" for a project site, "" for a user site or custom domain
-      - run: BASE="${{ steps.pages.outputs.base_path }}" node build.mjs
+      - run: BASE="${{ steps.pages.outputs.base_path }}" SITE_URL="${{ steps.pages.outputs.base_url }}" node build.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

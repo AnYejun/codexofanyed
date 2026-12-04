@@ -2,10 +2,13 @@
 
 **만지며 읽는 블로그.** Writing you can touch.
 
-움직이는 삽화(interactive illustration)를 글 속에 넣을 수 있는, 의존성 0개의 한국어·영어 정적 블로그 시스템입니다.
-A tiny, dependency-free, bilingual (Korean / English) static blog where every post can carry illustrations you can drag, type into and play with.
+anyed의 블로그입니다. [**Quire**](https://github.com/AnYejun/quire)로 만들었어요 — 누구나 GitHub 링크 하나로 이런 블로그를 만들 수 있는 무료 키트예요.
+anyed's blog, built with [**Quire**](https://github.com/AnYejun/quire), a free kit for making a blog like this from a single GitHub link.
 
 **Live:** https://anyejun.github.io/codexofanyed
+📖 **나도 만들기 / Make your own:** https://anyejun.github.io/quire/ko/guide/
+
+---
 
 [한국어](#한국어) · [English](#english)
 

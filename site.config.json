@@ -3,12 +3,20 @@
   "author": "anyed",
   "url": "https://anyejun.github.io/codexofanyed",
   "github": "https://github.com/AnYejun/codexofanyed",
+  "accent": "mono",
+  "kit": {
+    "name": "Quire",
+    "url": "https://anyejun.github.io/quire"
+  },
   "defaultLang": "ko",
   "langs": {
     "ko": {
       "label": "KO",
       "name": "한국어",
-      "nav": { "blog": "블로그", "about": "소개" },
+      "nav": {
+        "blog": "블로그",
+        "about": "소개"
+      },
       "cta": "최신 글 읽기",
       "heroTitle": "만지며 읽는 글.",
       "heroSub": "움직이는 삽화로 생각을 풀어내는 anyed의 기록장.",
@@ -18,8 +26,13 @@
       "blogDesc": "codexofanyed는 만지며 읽는 블로그입니다. 직접 움직여볼 수 있는 삽화와 함께, 만들면서 생각한 것들을 적습니다.",
       "back": "블로그",
       "more": "다른 글",
-      "kinds": { "letter": "편지", "note": "노트", "tech": "기술 노트", "essay": "에세이" },
-      "footer": "만지며 읽는 블로그. 이 블로그 시스템은 오픈소스입니다.",
+      "kinds": {
+        "letter": "편지",
+        "note": "노트",
+        "tech": "기술 노트",
+        "essay": "에세이"
+      },
+      "footer": "만지며 읽는 블로그.",
       "source": "소스 코드",
       "theme": "테마 전환",
       "interactive": "인터랙티브",
@@ -27,12 +40,16 @@
       "editorPosts": "글",
       "editorComment": "// 단어를 블록으로",
       "notFound": "이 페이지는 아직 쓰이지 않았어요.",
-      "home": "처음으로"
+      "home": "처음으로",
+      "poweredBy": "Powered by"
     },
     "en": {
       "label": "EN",
       "name": "English",
-      "nav": { "blog": "Blog", "about": "About" },
+      "nav": {
+        "blog": "Blog",
+        "about": "About"
+      },
       "cta": "Read the latest",
       "heroTitle": "Writing you can touch.",
       "heroSub": "Anyed's notebook of ideas, explained with illustrations that move.",
@@ -42,8 +59,13 @@
       "blogDesc": "codexofanyed is a blog you read with your hands. This is where I write about what I make and think, with illustrations you can play with.",
       "back": "Blog",
       "more": "More posts",
-      "kinds": { "letter": "Letter", "note": "Note", "tech": "Technical note", "essay": "Essay" },
-      "footer": "A blog you read with your hands. The blog system is open source.",
+      "kinds": {
+        "letter": "Letter",
+        "note": "Note",
+        "tech": "Technical note",
+        "essay": "Essay"
+      },
+      "footer": "A blog you read with your hands.",
       "source": "Source",
       "theme": "Toggle theme",
       "interactive": "Interactive",
@@ -51,7 +73,8 @@
       "editorPosts": "Posts",
       "editorComment": "// words into blocks",
       "notFound": "This page hasn't been written yet.",
-      "home": "Go home"
+      "home": "Go home",
+      "poweredBy": "Powered by"
     }
   }
 }

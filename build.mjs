@@ -8,8 +8,33 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'dist');
 const BASE = (process.env.BASE || '').replace(/\/$/, '');
-const cfg = JSON.parse(await fs.readFile(path.join(ROOT, 'site.config.json'), 'utf8'));
+const REPO = process.env.GITHUB_REPOSITORY; // "owner/name" on GitHub Actions
+let cfg = JSON.parse(await fs.readFile(path.join(ROOT, 'site.config.json'), 'utf8'));
+
+// `kitSite` is only for Quire's own homepage (the guide site). Copies of the template never see it.
+const merge = (a, b) => {
+  if (Array.isArray(b) || typeof b !== 'object' || b === null) return b;
+  const o = { ...a };
+  for (const k in b) o[k] = merge(a?.[k], b[k]);
+  return o;
+};
+if (cfg.kitSite && (REPO ? REPO.toLowerCase() === (cfg.kitRepo || '').toLowerCase() : process.env.QUIRE_KIT)) cfg = merge(cfg, cfg.kitSite);
+
+// {owner} / {repo} placeholders → your GitHub account and repository, so a fresh copy is already "yours"
+const [OWNER, RNAME] = REPO ? REPO.split('/') : [process.env.USER || 'me', path.basename(ROOT)];
+const NICE = RNAME.toLowerCase() === `${OWNER}.github.io`.toLowerCase() ? OWNER : RNAME;
+const fill = (v) => typeof v === 'string' ? v.replaceAll('{owner}', OWNER).replaceAll('{repo}', NICE)
+  : Array.isArray(v) ? v.map(fill) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v;
+cfg = fill(cfg);
+const HIDDEN = new Set(cfg.hidePages || []);
 const LANGS = Object.keys(cfg.langs);
+// zero-config on GitHub Actions: site URL and repo link fill themselves in
+cfg.url = (process.env.SITE_URL || cfg.url || '').replace(/\/$/, '');
+cfg.github = cfg.github || (REPO ? `https://github.com/${REPO}` : '');
+cfg.kit ||= { name: 'Quire', url: 'https://github.com/AnYejun/quire' };
+cfg.nav ||= ['blog', 'about'];
+const external = (h) => /^https?:/.test(h);
+const ctaHref = (lang) => { const h = cfg.cta || '/blog/#latest'; return external(h) ? h : url(`/${lang}${h}`); };
 
 const esc = (s = '') => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const url = (p) => `${BASE}${p}`;
@@ -37,11 +62,14 @@ function fmtDate(iso, lang) {
 }
 
 // ---------- pieces ----------
-const MARK = `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27.5" fill="none" stroke="currentColor" stroke-width="5"/><path d="M14 24.5c6-2.6 12-2.3 16.4 1.2v19.6c-4.4-3.2-10.4-3.5-16.4-1.1z" fill="currentColor"/><path d="M50 24.5c-6-2.6-12-2.3-16.4 1.2v19.6c4.4-3.2 10.4-3.5 16.4-1.1z" fill="currentColor"/><rect x="29.6" y="15" width="4.8" height="6.5" rx="2.4" fill="currentColor"/></svg>`;
+const MARK = `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27.5" fill="none" stroke="currentColor" stroke-width="5"/><path class="pg-l" d="M14 24.5c6-2.6 12-2.3 16.4 1.2v19.6c-4.4-3.2-10.4-3.5-16.4-1.1z" fill="currentColor"/><path class="pg-r" d="M50 24.5c-6-2.6-12-2.3-16.4 1.2v19.6c4.4-3.2 10.4-3.5 16.4-1.1z" fill="currentColor"/><rect x="29.6" y="15" width="4.8" height="6.5" rx="2.4" fill="currentColor"/></svg>`;
 
 const SUN = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>`;
 
 const GH = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>`;
+
+// Quire mark: a folded gathering of pages
+const QUIRE = `<svg class="quire" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C9.5 4.8 6.6 4.4 3.5 5v12.5c3.1-.6 6-.2 8.5 1.5 2.5-1.7 5.4-2.1 8.5-1.5V5c-3.1-.6-6-.2-8.5 1.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 6.5V19" stroke="currentColor" stroke-width="1.7"/></svg>`;
 
 function thumb(post, lang) {
   const tag = esc(post[lang]?.tag || '');
@@ -84,7 +112,7 @@ function layout({ lang, title, desc, path: p, body, active = '', bodyClass = '' 
   ).join('');
   const fullTitle = title ? `${title} — ${cfg.name}` : cfg.name;
   return `<!DOCTYPE html>
-<html lang="${lang}" data-theme="dark">
+<html lang="${lang}" data-theme="dark" data-accent="${cfg.accent || 'mono'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -93,6 +121,7 @@ function layout({ lang, title, desc, path: p, body, active = '', bodyClass = '' 
 <meta property="og:title" content="${esc(fullTitle)}">
 <meta property="og:description" content="${esc(desc || L.heroSub)}">
 <meta name="theme-color" content="#000000">
+<meta name="generator" content="${cfg.kit.name}">
 ${alt}
 <link rel="icon" href="${url('/assets/favicon.svg')}" type="image/svg+xml">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -105,11 +134,10 @@ ${alt}
 <body class="${bodyClass}">
 <header class="site-header">
   <div class="wrap header-inner">
-    <div class="brand-row"><a class="brand" href="${url(`/${lang}/`)}">${MARK}<span>${cfg.name}</span></a><a class="gh" href="${cfg.github}" target="_blank" rel="noopener" aria-label="GitHub">${GH}</a></div>
+    <div class="brand-row"><a class="brand" href="${url(`/${lang}/`)}">${MARK}<span>${cfg.name}</span></a>${cfg.github ? `<a class="gh" href="${cfg.github}" target="_blank" rel="noopener" aria-label="GitHub">${GH}</a>` : ''}</div>
     <nav class="nav">
-      <a href="${url(`/${lang}/blog/`)}" ${active === 'blog' ? 'aria-current="page"' : ''}>${L.nav.blog}</a>
-      <a href="${url(`/${lang}/about/`)}" ${active === 'about' ? 'aria-current="page"' : ''}>${L.nav.about}</a>
-      <a class="pill" href="${url(`/${lang}/blog/`)}#latest">${L.cta}</a>
+      ${cfg.nav.map((k) => `<a href="${url(`/${lang}/${k}/`)}" ${active === k ? 'aria-current="page"' : ''}>${esc(L.nav[k] || k)}</a>`).join('\n      ')}
+      <a class="pill" href="${ctaHref(lang)}">${L.cta}</a>
       <details class="lang"><summary>${L.label}<svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary><div class="lang-menu">${langItems}</div></details>
       <button class="theme-toggle" type="button" aria-label="${L.theme}">${SUN}</button>
     </nav>
@@ -122,7 +150,8 @@ ${body}
   <div class="wrap footer-inner">
     <a class="brand small" href="${url(`/${lang}/`)}">${MARK}<span>${cfg.name}</span></a>
     <p>${esc(L.footer)}</p>
-    <a class="mono" href="${cfg.github}">${L.source} ↗</a>
+    ${cfg.github ? `<a class="mono" href="${cfg.github}">${L.source} ↗</a>` : ''}
+    <a class="powered mono" href="${cfg.kit.url}">${L.poweredBy} <b>${QUIRE}${esc(cfg.kit.name)}</b></a>
   </div>
 </footer>
 <script type="module" src="${url('/assets/site.js')}"></script>
@@ -175,14 +204,14 @@ function homePage(lang, posts) {
     <div class="hero-mark">${MARK}</div>
     <h1>${esc(L.heroTitle)}</h1>
     <p class="hero-sub">${esc(L.heroSub)}</p>
-    <div class="hero-actions"><a class="pill big" href="#latest">${L.cta}</a><span>${L.heroNote}</span></div>
+    <div class="hero-actions"><a class="pill big" href="${cfg.cta ? ctaHref(lang) : '#latest'}">${L.cta}</a><span>${L.heroNote}</span></div>
   </div>
   ${heroEditor(lang, posts)}
 </section>
-<section class="wrap narrow section" id="latest">
+${posts.length ? `<section class="wrap narrow section" id="latest">
   <p class="eyebrow">${L.latest}</p>
   <div class="grid">${posts.map((p) => card(p, lang)).join('')}</div>
-</section>`;
+</section>` : ''}`;
   return layout({ lang, title: '', path: '/', body, bodyClass: 'home' });
 }
 
@@ -218,11 +247,14 @@ ${others.length ? `<section class="wrap narrow section more"><p class="eyebrow">
   return layout({ lang, title: m.title, desc: m.lede, path: `/blog/${post.slug}/`, body, active: 'blog' });
 }
 
-async function aboutPage(lang) {
+// every folder in content/pages/<name>/ becomes /<lang>/<name>/
+async function pageFor(lang, name) {
   const L = cfg.langs[lang];
-  const html = await fs.readFile(path.join(ROOT, 'content/pages/about', `${lang}.html`), 'utf8').catch(() => '');
-  const body = `<article class="post"><div class="post-head"><h1>${L.nav.about}</h1></div><div class="prose">${html}</div></article>`;
-  return layout({ lang, title: L.nav.about, path: '/about/', body, active: 'about' });
+  const html = await fs.readFile(path.join(ROOT, 'content/pages', name, `${lang}.html`), 'utf8').catch(() => null);
+  if (html === null) return null;
+  const title = L.nav[name] || name;
+  const body = `<article class="post page-${name}"><div class="post-head"><h1>${esc(title)}</h1></div><div class="prose">${html}</div></article>`;
+  return layout({ lang, title, path: `/${name}/`, body, active: name });
 }
 
 function notFound(lang) {
@@ -258,7 +290,8 @@ for (const lang of LANGS) {
   const ps = posts.filter((p) => p.body[lang]);
   await write(`${lang}/index.html`, homePage(lang, ps));
   await write(`${lang}/blog/index.html`, blogPage(lang, ps));
-  await write(`${lang}/about/index.html`, await aboutPage(lang));
+  const pages = (await fs.readdir(path.join(ROOT, 'content/pages'), { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory());
+  for (const d of pages) { if (HIDDEN.has(d.name)) continue; const html = await pageFor(lang, d.name); if (html) await write(`${lang}/${d.name}/index.html`, html); }
   for (const p of ps) await write(`${lang}/blog/${p.slug}/index.html`, postPage(lang, p, ps));
 }
 console.log(`built ${posts.length} posts × ${LANGS.length} langs → dist/ ${BASE ? `(base ${BASE})` : ''}`);
