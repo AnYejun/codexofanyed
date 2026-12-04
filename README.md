@@ -2,11 +2,11 @@
 
 **만지며 읽는 블로그.** Writing you can touch.
 
-anyed의 블로그입니다. [**Quire**](https://github.com/AnYejun/quire)로 만들었어요 — 누구나 GitHub 링크 하나로 이런 블로그를 만들 수 있는 무료 키트예요.
-anyed's blog, built with [**Quire**](https://github.com/AnYejun/quire), a free kit for making a blog like this from a single GitHub link.
+anyed의 블로그입니다. [**Motiflog**](https://github.com/AnYejun/motiflog)로 만들었어요 — 누구나 GitHub 링크 하나로 이런 블로그를 만들 수 있는 무료 키트예요.
+anyed's blog, built with [**Motiflog**](https://github.com/AnYejun/motiflog), a free kit for making a blog like this from a single GitHub link.
 
 **Live:** https://anyejun.github.io/codexofanyed
-📖 **나도 만들기 / Make your own:** https://anyejun.github.io/quire/ko/guide/
+📖 **나도 만들기 / Make your own:** https://anyejun.github.io/motiflog/ko/guide/
 
 ---
 
