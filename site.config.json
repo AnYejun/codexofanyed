@@ -18,12 +18,12 @@
         "about": "소개"
       },
       "cta": "최신 글 읽기",
-      "heroTitle": "만지며 읽는 글.",
+      "heroTitle": "생각을 그림으로.",
       "heroSub": "움직이는 삽화로 생각을 풀어내는 anyed의 기록장.",
       "heroNote": "한국어 · English",
       "latest": "최신 글",
       "all": "모든 글",
-      "blogDesc": "codexofanyed는 만지며 읽는 블로그입니다. 직접 움직여볼 수 있는 삽화와 함께, 만들면서 생각한 것들을 적습니다.",
+      "blogDesc": "codexofanyed는 생각을 그림으로 풀어내는 블로그입니다. 움직이는 삽화와 함께, 만들면서 생각한 것들을 적습니다.",
       "back": "블로그",
       "more": "다른 글",
       "kinds": {
@@ -32,7 +32,7 @@
         "tech": "기술 노트",
         "essay": "에세이"
       },
-      "footer": "만지며 읽는 블로그.",
+      "footer": "생각을 그림으로 쓰는 블로그.",
       "source": "소스 코드",
       "theme": "테마 전환",
       "interactive": "인터랙티브",
@@ -51,12 +51,12 @@
         "about": "About"
       },
       "cta": "Read the latest",
-      "heroTitle": "Writing you can touch.",
+      "heroTitle": "Thinking, illustrated.",
       "heroSub": "Anyed's notebook of ideas, explained with illustrations that move.",
       "heroNote": "English · 한국어",
       "latest": "Latest",
       "all": "All posts",
-      "blogDesc": "codexofanyed is a blog you read with your hands. This is where I write about what I make and think, with illustrations you can play with.",
+      "blogDesc": "codexofanyed is a blog of ideas, illustrated. This is where I write about what I make and think, with illustrations that move.",
       "back": "Blog",
       "more": "More posts",
       "kinds": {
@@ -65,7 +65,7 @@
         "tech": "Technical note",
         "essay": "Essay"
       },
-      "footer": "A blog you read with your hands.",
+      "footer": "A blog of ideas, illustrated.",
       "source": "Source",
       "theme": "Toggle theme",
       "interactive": "Interactive",
