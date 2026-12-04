@@ -1,0 +1,10 @@
+<p>To a model, a sentence is not a row of letters but a <strong>row of blocks</strong>. Text is first cut into pieces called tokens, and each piece becomes a number. What the model sees is the sequence of those numbers.</p>
+<p>Type any sentence below. It splits into blocks, and the small number under each block is its id.</p>
+<figure class="illus" data-illus="tokens"><figcaption>Change the sentence and hover over the blocks. The thickness of each line shows how much one block “looks at” another.</figcaption></figure>
+<h2>Cutting things small</h2>
+<p>Why not cut by whole words? Because no dictionary can hold every word in the world. Instead, the vocabulary is built from pieces that appear often, and an unfamiliar word is spelled out with pieces the model already knows. Long words become several blocks; short, common words stay as one.</p>
+<h2>Looking at each other</h2>
+<p>Once a sentence is blocks, the blocks look at each other. Each one asks every other block, “how related are you to me?” and takes in information in proportion to the answer. That is <strong>attention</strong>. The orange arcs above are those questions and answers.</p>
+<blockquote>Meaning doesn’t live inside the blocks. It lives in the lines between them.</blockquote>
+<p>The same word draws different lines depending on its neighbours, and so it comes to mean something different.</p>
+<p class="note">Note: the splitting and scores in this illustration are not a real model — they’re a toy formula based on shared letters and distance. Treat it as a picture for intuition.</p>
