@@ -2160,6 +2160,268 @@ function penTimeline(pen, lang) {
   };
 }
 
+/* attention — Apple-clean: pick a word, ribbons rise to every word it looks at; weights are a softmax, so they add to 100% */
+function attention(fig, lang) {
+  const st = stage(fig);
+  st.classList.add('att');
+  const mono = PEN.hue.length === 1;
+  st.style.setProperty('--tint', mono ? '15%' : '28%');
+  const cl = (v, a, b) => Math.min(b, Math.max(a, v));
+  const mix = (a, b, t) => a + (b - a) * t;
+  // cubic-bezier(.2,.9,.25,1), solved by bisection
+  const ease = (x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bz = (p1, p2, t) => 3 * p1 * t * (1 - t) * (1 - t) + 3 * p2 * t * t * (1 - t) + t * t * t;
+    let lo = 0, hi = 1, t = x;
+    for (let k = 0; k < 24; k++) { t = (lo + hi) / 2; if (bz(0.2, 0.25, t) < x) lo = t; else hi = t; }
+    return bz(0.9, 1, t);
+  };
+
+  // tokens: whitespace words (punctuation stays on its word so it never wraps alone)
+  const T = tr(lang, '고양이가 매트 위에 앉았다, 그것은 따뜻했기 때문이다', 'The cat sat on the mat because it was warm').trim().split(/\s+/).slice(0, 12);
+  const n = T.length;
+  const clean = (s) => s.replace(/[,.!?;:…]+$/, ''), low = (s) => clean(s).toLowerCase();
+  const col = (j) => PEN.hue[j % PEN.hue.length];
+  const DET = ['the', 'a', 'an'];
+  const SEM = lang === 'ko' ? {
+    '그것은': { '고양이가': 4, '매트': 1.6, '따뜻했기': 0.8 },
+    '따뜻했기': { '그것은': 2.4, '매트': 2.2, '고양이가': 0.9 },
+    '앉았다': { '고양이가': 2.8, '위에': 1.6, '매트': 1.3 },
+    '고양이가': { '앉았다': 2.2, '그것은': 1.8 },
+    '매트': { '위에': 2.4, '앉았다': 1.3, '따뜻했기': 1 },
+    '위에': { '매트': 2.8, '앉았다': 1.4 },
+    '때문이다': { '따뜻했기': 2.6, '앉았다': 1.6, '그것은': 0.8 },
+  } : {
+    it: { cat: 4, mat: 1.6, warm: 0.8 },
+    warm: { it: 2.4, mat: 2, cat: 1, was: 0.8 },
+    sat: { cat: 2.8, mat: 1.4, on: 1.2 },
+    cat: { sat: 2.2, it: 1.8 },
+    mat: { on: 2.4, sat: 1.3, warm: 1 },
+    on: { mat: 2.8, sat: 1.4 },
+    because: { warm: 2.6, sat: 1.6, was: 0.8 },
+    was: { it: 2.4, warm: 2 },
+  };
+  const overlap = (a, b) => { const A = new Set(a), B = new Set(b); let c = 0; A.forEach((x) => B.has(x) && c++); return (2 * c) / Math.max(A.size, B.size, 1); };
+  const HEADS = [
+    { label: tr(lang, '의미', 'Meaning'), desc: tr(lang, '뜻으로 이어진 단어를 봅니다', 'Looks for words linked in meaning'), temp: 1,
+      s: (i, j) => {
+        if (i === j) return 1;
+        const a = low(T[i]), b = low(T[j]);
+        if (SEM[a]) return SEM[a][b] || 0;
+        if (DET.includes(a)) return j === i + 1 ? 2.6 : 0;
+        return overlap(a, b);
+      } },
+    { label: tr(lang, '이전 단어', 'Previous'), desc: tr(lang, '바로 앞 단어를 봅니다', 'Looks at the word just before'), temp: 1,
+      s: (i, j) => (i === 0 ? (j === 0 ? 3 : 0) : j === i - 1 ? 4 : j === i ? 1.2 : 0) },
+    { label: tr(lang, '거리', 'Position'), desc: tr(lang, '가까운 단어일수록 더 봅니다', 'Looks more at nearby words'), temp: 1,
+      s: (i, j) => -0.9 * Math.abs(i - j) },
+  ];
+  // softmax over every key (bidirectional), then whole percentages that add to exactly 100
+  const softmax = (h, i) => {
+    const s = T.map((_, j) => HEADS[h].s(i, j) / HEADS[h].temp), m = Math.max(...s);
+    const e = s.map((v) => Math.exp(v - m)), z = e.reduce((a, b) => a + b, 0);
+    return e.map((v) => v / z);
+  };
+  const percents = (w) => {
+    const raw = w.map((v) => v * 100), out = raw.map(Math.floor);
+    const left = 100 - out.reduce((a, b) => a + b, 0);
+    raw.map((v, j) => [v - out[j], j]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, j]) => out[j]++);
+    return out;
+  };
+
+  st.innerHTML = `
+    <div class="att-seg" role="group" aria-label="${tr(lang, '어텐션 헤드', 'Attention head')}"><span class="att-thumb" aria-hidden="true"></span></div>
+    <p class="att-desc"></p>
+    <div class="att-sent" role="group" aria-label="${tr(lang, '문장 — 단어를 고르면 그 단어가 어디를 보는지 보여줍니다', 'Sentence — pick a word to see where it looks')}"></div>
+    <div class="att-bar" aria-hidden="true"></div>
+    <p class="att-read" aria-live="polite"><span class="att-rq"></span><span class="att-ar">→</span><span class="att-rk"></span><span class="att-rp"></span><span class="att-sum">${tr(lang, '합계 100%', 'total 100%')}</span></p>`;
+  const seg = st.querySelector('.att-seg'), thumb = st.querySelector('.att-thumb'), desc = st.querySelector('.att-desc');
+  const sent = st.querySelector('.att-sent'), bar = st.querySelector('.att-bar');
+  const rq = st.querySelector('.att-rq'), rk = st.querySelector('.att-rk'), rp = st.querySelector('.att-rp');
+
+  const btns = HEADS.map((h, k) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = h.label;
+    b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('click', () => { lastUser = Date.now(); if (k !== head) go(q, k); });
+    seg.appendChild(b);
+    return b;
+  });
+
+  const svg = svgEl('svg', { class: 'att-svg', 'aria-hidden': 'true' }, sent);
+  const paths = T.map((_, j) => svgEl('path', { fill: 'none', stroke: col(j), 'stroke-linecap': 'round', pathLength: 1, opacity: 0 }, svg));
+  const halo = svgEl('circle', { r: 9, opacity: 0 }, svg), dot = svgEl('circle', { r: 3.6, opacity: 0 }, svg), dot2 = svgEl('circle', { r: 2.6, opacity: 0 }, svg);
+
+  const toks = T.map((t, j) => {
+    const el = document.createElement('span');
+    el.className = 'att-tok';
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.style.setProperty('--c', col(j));
+    el.style.setProperty('--i', j);
+    el.innerHTML = '<span class="att-w"></span><span class="att-p">0%</span>';
+    el.firstChild.textContent = t;
+    el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') pick(j); });
+    el.addEventListener('pointerdown', () => pick(j));
+    el.addEventListener('focus', () => pick(j));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); toks[cl(j + (e.key === 'ArrowRight' ? 1 : -1), 0, n - 1)].focus(); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(j); }
+    });
+    sent.appendChild(el);
+    return el;
+  });
+  const pills = toks.map((e) => e.firstChild), pEls = toks.map((e) => e.lastChild);
+  const segs = T.map((_, j) => { const i = document.createElement('i'); i.style.setProperty('--c', col(j)); bar.appendChild(i); return i; });
+
+  // animated state; everything tweens from wherever it is drawn right now
+  let q = Math.max(0, T.findIndex((t) => ['it', '그것은', 'they', 'he', 'she', '그는', '그녀는'].includes(low(t))));
+  let head = 0, r = 0, rF = 0, kNow = 1, t0 = 0, dur = 0;
+  const w = new Array(n).fill(0), aw = w.slice(), ps = w.slice();
+  let wF = w.slice(), awF = w.slice(), pF = w.slice(), wT = w.slice(), awT = w.slice(), pT = w.slice();
+  const G = T.map(() => null), GF = T.map(() => null);   // ribbon geometry: drawn now / at last retarget
+  let D = null, DF = null;                                // the two query dots [topX, topY, botX, botY]
+  let P = [], Hm = 50, sc = 1, sizeKey = '', raf = 0, visible = false, shown = false, ready = false, over = false, lastUser = 0, timer = 0;
+
+  // wrap lines evenly (like text-wrap: balance) so ribbons have a calm shape
+  function balance() {
+    sent.style.maxWidth = '';
+    const rows = () => new Set(toks.map((t) => t.offsetTop)).size, n0 = rows();
+    if (n0 < 2) return;
+    let lo = sent.offsetWidth * 0.35, hi = sent.offsetWidth;
+    for (let k = 0; k < 10; k++) { const mid = (lo + hi) / 2; sent.style.maxWidth = mid + 'px'; rows() > n0 ? (lo = mid) : (hi = mid); }
+    sent.style.maxWidth = Math.ceil(hi) + 1 + 'px';
+  }
+  function placeThumb() {
+    const b = btns[head];
+    thumb.style.width = b.offsetWidth + 'px';
+    thumb.style.transform = `translateX(${b.offsetLeft}px)`;
+  }
+  function layout() {
+    // re-balance when the column width OR the word widths change (late web-font swap, e.g. Pretendard)
+    const key = st.clientWidth + ':' + toks.map((t) => t.offsetWidth).join(',');
+    if (key !== sizeKey) { sizeKey = key; balance(); }
+    // offsets ignore the intro transform, so ribbons land where tokens will rest
+    const tops = [...new Set(toks.map((t) => t.offsetTop))].sort((a, b) => a - b);
+    P = toks.map((t, j) => ({
+      x: t.offsetLeft + pills[j].offsetLeft + pills[j].offsetWidth / 2,
+      top: t.offsetTop + pills[j].offsetTop - 3,
+      bot: t.offsetTop + t.offsetHeight + 7,
+      row: tops.indexOf(t.offsetTop),
+    }));
+    const cs = getComputedStyle(sent);
+    Hm = ((parseFloat(cs.rowGap) || 46) - 10) / 0.75;
+    sc = (parseFloat(cs.fontSize) || 30) / 30;
+    placeThumb();
+    draw();
+  }
+  // same line: an arch above. other lines: an S-ribbon through the gap between them
+  function shape(i, j) {
+    const Q = P[i], K = P[j], dx = K.x - Q.x, sx = Q.x + cl(dx * 0.04, -6, 6);
+    if (K.row === Q.row) { const h = cl(10 + Math.abs(dx) * 0.3, 16, Hm); return [sx, Q.top, sx, Q.top - h, K.x, K.top - h, K.x, K.top]; }
+    if (K.row < Q.row) { const m = (Q.top - K.bot) * 0.6; return [sx, Q.top, sx, Q.top - m, K.x, K.bot + m, K.x, K.bot]; }
+    const m = (K.top - Q.bot) * 0.6;
+    return [sx, Q.bot, sx, Q.bot + m, K.x, K.top - m, K.x, K.top];
+  }
+  const point = (x, y) => [x, y, x, y, x, y, x, y];
+  const blend = (from, to, k) => (from && k < 1 ? to.map((v, i) => mix(from[i], v, k)) : to);
+  function draw() {
+    if (!P.length) return;
+    const mw = Math.max(...w, 1e-6), ma = Math.max(...aw, 1e-6), f = (v) => v.toFixed(1), on = cl(r * 3, 0, 1);
+    let below = 0;
+    for (let j = 0; j < n; j++) {
+      const a = w[j] / mw;
+      toks[j].style.setProperty('--a', a.toFixed(3));
+      pEls[j].textContent = Math.round(ps[j]) + '%';
+      segs[j].style.flexGrow = w[j].toFixed(4);
+      segs[j].style.opacity = (0.28 + 0.72 * a).toFixed(3);
+      if (P[j].row > P[q].row) below = Math.max(below, aw[j] / ma);
+      const p = paths[j];
+      // the new query's old ribbon retracts into it; new ribbons grow out of the query
+      const to = j === q ? point(P[q].x, P[q].top) : shape(q, j);
+      G[j] = blend(GF[j] || point(to[0], to[1]), to, kNow);
+      if (aw[j] < 0.003 || r < 0.002) { p.setAttribute('opacity', 0); continue; }
+      const g = G[j].map(f);
+      p.setAttribute('d', `M${g[0]} ${g[1]}C${g[2]} ${g[3]} ${g[4]} ${g[5]} ${g[6]} ${g[7]}`);
+      p.setAttribute('stroke-width', ((0.8 + 7 * aw[j]) * sc).toFixed(2));
+      p.setAttribute('stroke-dasharray', `${r.toFixed(4)} 2`);
+      p.setAttribute('opacity', ((0.14 + 0.86 * Math.pow(aw[j] / ma, 0.75)) * on).toFixed(3));
+    }
+    D = blend(DF, [P[q].x, P[q].top, P[q].x, P[q].bot], kNow);
+    halo.setAttribute('cx', f(D[0])); halo.setAttribute('cy', f(D[1])); halo.setAttribute('opacity', (on * 0.22).toFixed(2));
+    dot.setAttribute('cx', f(D[0])); dot.setAttribute('cy', f(D[1])); dot.setAttribute('opacity', on.toFixed(2));
+    dot2.setAttribute('cx', f(D[2])); dot2.setAttribute('cy', f(D[3])); dot2.setAttribute('opacity', (on * cl(below * 4, 0, 1)).toFixed(2));
+  }
+  function frame(now) {
+    raf = 0;
+    const p = dur ? Math.min(1, (now - t0) / dur) : 1, k = ease(p);
+    kNow = k;
+    for (let j = 0; j < n; j++) { w[j] = mix(wF[j], wT[j], k); aw[j] = mix(awF[j], awT[j], k); ps[j] = mix(pF[j], pT[j], k); }
+    r = mix(rF, 1, k);
+    draw();
+    if (p < 1 && visible) raf = requestAnimationFrame(frame);
+  }
+  const kick = () => { if (!raf && visible) raf = requestAnimationFrame(frame); };
+
+  function go(nq, nh, d = 720) {
+    for (let j = 0; j < n; j++) GF[j] = G[j] && aw[j] > 0.003 ? G[j].slice() : null;  // faint ribbons just re-form
+    DF = D && r > 0 ? D.slice() : null;
+    q = nq; head = nh;
+    wF = w.slice(); awF = aw.slice(); pF = ps.slice(); rF = r;
+    const sm = softmax(nh, nq);
+    wT = sm; awT = sm.map((v, j) => (j === nq ? 0 : v)); pT = percents(sm);
+    t0 = performance.now(); dur = reduced ? 0 : d; kNow = 0;
+    let top = 0;
+    sm.forEach((v, j) => { if (v > sm[top]) top = j; });
+    rq.textContent = clean(T[nq]);
+    rk.textContent = top === nq ? tr(lang, '자기 자신', 'itself') : clean(T[top]);
+    rk.style.setProperty('--c', col(top));
+    rp.textContent = pT[top] + '%';
+    desc.textContent = HEADS[nh].desc;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === nh)));
+    placeThumb();
+    toks.forEach((t, j) => {
+      t.classList.toggle('q', j === nq);
+      t.setAttribute('aria-pressed', String(j === nq));
+      t.setAttribute('aria-label', `${clean(T[j])} ${pT[j]}%`);
+    });
+    [dot, halo, dot2].forEach((c) => c.setAttribute('fill', col(nq)));
+    kick();
+  }
+  const pick = (j) => { lastUser = Date.now(); if (shown && j !== q) go(j, head); };
+
+  // auto-step only when idle, visible, intro done, not hovered and not keyboard-focused
+  sent.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') over = true; });
+  sent.addEventListener('pointerleave', () => { if (over) lastUser = Date.now(); over = false; });
+  function schedule(d) { clearTimeout(timer); if (visible) timer = setTimeout(tick, d); }
+  function tick() {
+    if (!visible) return;
+    const a = document.activeElement, kb = a && st.contains(a) && a.matches(':focus-visible');
+    if (ready && !over && !kb && Date.now() - lastUser >= 6000) go((q + 1) % n, head);
+    schedule(2200);
+  }
+
+  desc.textContent = HEADS[0].desc;
+  btns[0].setAttribute('aria-pressed', 'true');
+  const ro = new ResizeObserver(() => layout());
+  ro.observe(st);
+  toks.forEach((t) => ro.observe(t));
+  btns.forEach((b) => ro.observe(b));
+  onVisible(st, (v) => {
+    visible = v;
+    if (!v) { clearTimeout(timer); if (raf) cancelAnimationFrame(raf); raf = 0; return; }
+    if (shown) { kick(); schedule(2200); return; }
+    shown = true;
+    (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+      sizeKey = ''; layout();
+      requestAnimationFrame(() => st.classList.add('att-in'));
+      setTimeout(() => { ready = true; go(q, head, 1300); schedule(3600); }, reduced ? 0 : 420 + n * 45);
+    });
+  });
+}
+
 function pen(fig, lang) {
   const v = fig.dataset.variant || 'chess';
   if (v === 'tokens') return tokenizer(fig, lang);
@@ -2168,4 +2430,4 @@ function pen(fig, lang) {
   ({ chess: penChess, plot: penPlot, talk: penTalk, three: penThree, company: penCompany, positions: penPositions, network: penNetwork, timeline: penTimeline })[v]?.(p, lang);
 }
 
-export const illustrations = { field, dots, unbundle, diagram, codex, tokens, line, topology, leverage, deploy, pen };
+export const illustrations = { field, dots, unbundle, diagram, codex, tokens, line, topology, leverage, deploy, pen, attention };
